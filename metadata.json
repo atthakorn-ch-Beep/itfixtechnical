@@ -1,0 +1,6 @@
+{
+  "name": "IT Repair Dispatch",
+  "description": "ระบบรับแจ้งซ่อมอุปกรณ์ IT และจับคู่ศูนย์บริการพร้อมมอบหมายช่างออนไซต์อัตโนมัติ (SRS-ITR-001)",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
