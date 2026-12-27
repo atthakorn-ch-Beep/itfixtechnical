@@ -26,6 +26,7 @@ import type {
 import type { SystemUserRecord } from './auth.ts';
 import type { PostgresPersistence } from './db.ts';
 import type { MatchingDataset } from './matching.ts';
+import { dispatchExternalNotification } from './notifications.ts';
 
 export interface FullStoreState {
   idCounters: Record<string, number>;
@@ -125,9 +126,12 @@ export class RepairPlatformStore {
   private writeChain: Promise<unknown> = Promise.resolve();
   private db: PostgresPersistence | null = null;
   private persistQueued = false;
+  private seeding = false;
 
   constructor() {
+    this.seeding = true;
     this.seed();
+    this.seeding = false;
   }
 
   public getPersistenceMode(): 'postgres' | 'memory-serialized' {
@@ -323,6 +327,9 @@ export class RepairPlatformStore {
     };
     this.notificationLogs.unshift(note);
     if (this.notificationLogs.length > 200) this.notificationLogs.length = 200;
+    if (!this.seeding) {
+      dispatchExternalNotification(note).catch(() => undefined);
+    }
     return note;
   }
 
@@ -381,7 +388,9 @@ export class RepairPlatformStore {
       NTF: 50,
       USR: 10,
     };
+    this.seeding = true;
     this.seed();
+    this.seeding = false;
   }
 
   private seed(): void {
