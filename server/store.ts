@@ -124,6 +124,7 @@ export class RepairPlatformStore {
   // Serialized mutex queue simulating single-instance Railway worker lock over Google Sheets
   private writeChain: Promise<unknown> = Promise.resolve();
   private db: PostgresPersistence | null = null;
+  private persistQueued = false;
 
   constructor() {
     this.seed();
@@ -185,11 +186,16 @@ export class RepairPlatformStore {
   }
 
   public persistIfEnabled(): void {
-    if (!this.db) return;
+    if (!this.db || this.persistQueued) return;
+    this.persistQueued = true;
     const db = this.db;
     this.writeChain = this.writeChain
-      .then(() => db.saveState(this.exportFullState()))
+      .then(async () => {
+        this.persistQueued = false;
+        await db.saveState(this.exportFullState());
+      })
       .catch((err) => {
+        this.persistQueued = false;
         console.error('[store] failed to persist state:', err);
       });
   }
@@ -235,11 +241,17 @@ export class RepairPlatformStore {
 
   public getActiveJobsCountByTech(): Record<string, number> {
     const activeStatuses = new Set(['ASSIGNED', 'ACCEPTED', 'IN_PROGRESS']);
+    const activeAssignments = new Map<string, JobAssignmentRecord>();
+    for (const asn of this.assignments) {
+      if (asn.assignment_status === 'ASSIGNED' || asn.assignment_status === 'ACCEPTED') {
+        activeAssignments.set(asn.assignment_id, asn);
+      }
+    }
     const counts: Record<string, number> = {};
     for (const job of this.jobs) {
       if (!activeStatuses.has(job.job_status) || !job.active_assignment_id) continue;
-      const asn = this.assignments.find((a) => a.assignment_id === job.active_assignment_id);
-      if (asn && (asn.assignment_status === 'ASSIGNED' || asn.assignment_status === 'ACCEPTED')) {
+      const asn = activeAssignments.get(job.active_assignment_id);
+      if (asn) {
         counts[asn.technician_id] = (counts[asn.technician_id] ?? 0) + 1;
       }
     }

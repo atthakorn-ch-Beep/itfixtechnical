@@ -369,28 +369,36 @@ export async function recheckNoMatchJobs(
   return { checked: candidates.length, matched, jobIds: candidates };
 }
 
+let timeoutScanInFlight = false;
+
 export async function scanExpiredResponseTimeouts(): Promise<number> {
-  const nowMs = Date.now();
-  const expired = store.assignments.filter(
-    (a) =>
-      a.assignment_status === 'ASSIGNED' &&
-      a.response_due_at &&
-      new Date(a.response_due_at).getTime() < nowMs,
-  );
-  for (const asn of expired) {
-    try {
-      await declineAndAutoRetry(
-        asn.assignment_id,
-        'TIMEOUT_NO_RESPONSE',
-        'หมดเวลาตอบรับงานอัตโนมัติ (SLA Timeout)',
-        'SYSTEM',
-        'TIMEOUT_SCANNER',
-      );
-    } catch {
-      // ignore if already transitioned concurrently
+  if (timeoutScanInFlight) return 0;
+  timeoutScanInFlight = true;
+  try {
+    const nowMs = Date.now();
+    const expired = store.assignments.filter(
+      (a) =>
+        a.assignment_status === 'ASSIGNED' &&
+        a.response_due_at &&
+        new Date(a.response_due_at).getTime() < nowMs,
+    );
+    for (const asn of expired) {
+      try {
+        await declineAndAutoRetry(
+          asn.assignment_id,
+          'TIMEOUT_NO_RESPONSE',
+          'หมดเวลาตอบรับงานอัตโนมัติ (SLA Timeout)',
+          'SYSTEM',
+          'TIMEOUT_SCANNER',
+        );
+      } catch {
+        // ignore if already transitioned concurrently
+      }
     }
+    return expired.length;
+  } finally {
+    timeoutScanInFlight = false;
   }
-  return expired.length;
 }
 
 export async function cancelJobAndReleaseSlot(

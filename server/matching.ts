@@ -87,13 +87,11 @@ export function classifyJob(
 }
 
 function matchAreaSpecificity(
-  centerId: string,
+  activeAreas: ServiceAreaRecord[],
   provinceCode: string,
   districtCode: string,
   subdistrictCode: string | undefined,
-  serviceAreas: ServiceAreaRecord[],
 ): { matched: boolean; specificity: 'SUBDISTRICT' | 'DISTRICT' | 'PROVINCE' | null; priority: number } {
-  const activeAreas = serviceAreas.filter((a) => a.center_id === centerId && a.active);
   let bestSpec: 'SUBDISTRICT' | 'DISTRICT' | 'PROVINCE' | null = null;
   let bestRank = 0;
   let bestPriority = 999;
@@ -127,9 +125,8 @@ const SPEC_RANK: Record<'SUBDISTRICT' | 'DISTRICT' | 'PROVINCE', number> = {
   PROVINCE: 1,
 };
 
-function isCertValid(validUntil?: string): boolean {
+function isCertValid(validUntil: string | undefined, today: string): boolean {
   if (!validUntil) return true;
-  const today = new Date().toISOString().slice(0, 10);
   return validUntil >= today;
 }
 
@@ -156,6 +153,33 @@ export function evaluateMatching(
   const skillMap = new Map(dataset.skills.map((s) => [s.skill_code, s]));
   const centerMap = new Map(dataset.centers.map((c) => [c.center_id, c]));
 
+  // Pre-index areas, active skills, and available schedules for the target date (O(N) instead of O(T * N))
+  const areasByCenter = new Map<string, ServiceAreaRecord[]>();
+  for (const area of dataset.serviceAreas) {
+    if (!area.active) continue;
+    const list = areasByCenter.get(area.center_id);
+    if (list) list.push(area);
+    else areasByCenter.set(area.center_id, [area]);
+  }
+
+  const skillsByTech = new Map<string, Map<string, TechnicianSkillRecord>>();
+  for (const ts of dataset.technicianSkills) {
+    if (!ts.active) continue;
+    let map = skillsByTech.get(ts.technician_id);
+    if (!map) {
+      map = new Map();
+      skillsByTech.set(ts.technician_id, map);
+    }
+    map.set(ts.skill_code, ts);
+  }
+
+  const availableSlotByTech = new Map<string, TechnicianScheduleRecord>();
+  for (const sc of dataset.schedules) {
+    if (sc.work_date === job.preferred_date && sc.availability_status === 'AVAILABLE' && sc.booked_count < sc.capacity) {
+      availableSlotByTech.set(`${sc.technician_id}|${sc.slot_code}`, sc);
+    }
+  }
+
   const evaluated: CandidateEvaluation[] = [];
   let hadNonSchedulePassWithMissingSlot = false;
 
@@ -180,11 +204,10 @@ export function evaluateMatching(
     // HC-03: Customer location within center service area
     const areaCheck = center
       ? matchAreaSpecificity(
-          center.center_id,
+          areasByCenter.get(center.center_id) ?? [],
           job.province_code,
           job.district_code,
           job.subdistrict_code,
-          dataset.serviceAreas,
         )
       : { matched: false, specificity: null, priority: 999 };
     if (!areaCheck.matched) {
@@ -202,21 +225,19 @@ export function evaluateMatching(
     }
 
     // HC-05: Required skills all matched & >= minimum level & cert not expired
-    const techSkillRecords = dataset.technicianSkills.filter(
-      (ts) => ts.technician_id === tech.technician_id && ts.active,
-    );
+    const techSkillMap = skillsByTech.get(tech.technician_id);
     let skillMarginSum = 0;
     let certifiedMatches = 0;
     let missingSkillMsg = '';
     for (const reqCode of job.required_skill_codes) {
       const skillMeta = skillMap.get(reqCode);
       const minLevel = skillMeta?.minimum_skill_level ?? 2;
-      const owned = techSkillRecords.find((ts) => ts.skill_code === reqCode);
+      const owned = techSkillMap?.get(reqCode);
       if (!owned) {
         missingSkillMsg = `ขาดทักษะ ${skillMeta?.skill_name ?? reqCode}`;
         break;
       }
-      if (!isCertValid(owned.valid_until)) {
+      if (!isCertValid(owned.valid_until, today)) {
         missingSkillMsg = `ใบรับรองทักษะ ${reqCode} หมดอายุแล้ว`;
         failed.push({ code: 'HC-08', reason_code: 'NO_SKILL', message: missingSkillMsg });
         break;
@@ -255,15 +276,7 @@ export function evaluateMatching(
     ];
     let matchedSlot: { code: TimeSlotCode; preferred: boolean } | null = null;
     for (const s of candidateSlots) {
-      const slot = dataset.schedules.find(
-        (sc) =>
-          sc.technician_id === tech.technician_id &&
-          sc.work_date === job.preferred_date &&
-          sc.slot_code === s.code &&
-          sc.availability_status === 'AVAILABLE' &&
-          sc.booked_count < sc.capacity,
-      );
-      if (slot) {
+      if (availableSlotByTech.has(`${tech.technician_id}|${s.code}`)) {
         matchedSlot = s;
         break;
       }
