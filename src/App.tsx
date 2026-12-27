@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   ClipboardList,
   LayoutDashboard,
@@ -19,8 +19,13 @@ import { apiRequest, setAuthToken } from './lib/api';
 import type { AuthStatusResponse, AuthUser } from './lib/api';
 import { AuthGatePanel } from './components/AuthGatePanel';
 import { CustomerPortal } from './components/CustomerPortal';
-import { TechnicianPortal } from './components/TechnicianPortal';
-import { AdminPortal } from './components/AdminPortal';
+
+const TechnicianPortal = lazy(() =>
+  import('./components/TechnicianPortal').then((m) => ({ default: m.TechnicianPortal })),
+);
+const AdminPortal = lazy(() =>
+  import('./components/AdminPortal').then((m) => ({ default: m.AdminPortal })),
+);
 
 type WorkspaceKey = 'customer' | 'technician' | 'admin';
 
@@ -275,41 +280,49 @@ export default function App() {
         </header>
 
         <main className="flex-1 px-4 lg:px-8 py-6 max-w-[1280px] w-full mx-auto">
-          {workspace === 'customer' && (
-            <CustomerPortal user={user} initialTab={customerSubTab} />
-          )}
+          <Suspense
+            fallback={
+              <div className="py-12 text-center text-[14px] text-[#64748B]">
+                กำลังโหลดหน้าจอ...
+              </div>
+            }
+          >
+            {workspace === 'customer' && (
+              <CustomerPortal user={user} initialTab={customerSubTab} />
+            )}
 
-          {workspace === 'technician' &&
-            (user && (user.role === 'TECHNICIAN' || user.role === 'SERVICE_CENTER' || user.role === 'ADMIN') ? (
-              <TechnicianPortal user={user} />
-            ) : (
-              <AuthGatePanel
-                title="เข้าสู่ระบบช่างและศูนย์บริการ"
-                description="กรุณาเข้าสู่ระบบด้วยบัญชีช่าง/ศูนย์บริการ หรือตั้งค่าบัญชีผู้ดูแลระบบเพื่อสลับมุมมองทดสอบการทำงาน"
-                authStatus={authStatus}
-                onAuthenticated={(u) => {
-                  setUser(u);
-                  if (u.role === 'ADMIN') setWorkspace('technician');
-                }}
-                onStatusRefresh={fetchAuthStatus}
-              />
-            ))}
+            {workspace === 'technician' &&
+              (user && (user.role === 'TECHNICIAN' || user.role === 'SERVICE_CENTER' || user.role === 'ADMIN') ? (
+                <TechnicianPortal user={user} />
+              ) : (
+                <AuthGatePanel
+                  title="เข้าสู่ระบบช่างและศูนย์บริการ"
+                  description="กรุณาเข้าสู่ระบบด้วยบัญชีช่าง/ศูนย์บริการ หรือตั้งค่าบัญชีผู้ดูแลระบบเพื่อสลับมุมมองทดสอบการทำงาน"
+                  authStatus={authStatus}
+                  onAuthenticated={(u) => {
+                    setUser(u);
+                    if (u.role === 'ADMIN') setWorkspace('technician');
+                  }}
+                  onStatusRefresh={fetchAuthStatus}
+                />
+              ))}
 
-          {workspace === 'admin' &&
-            (user && user.role === 'ADMIN' ? (
-              <AdminPortal />
-            ) : (
-              <AuthGatePanel
-                title="เข้าสู่ระบบผู้ดูแลระบบ (Admin Portal)"
-                description="จัดการข้อมูลหลัก ศูนย์บริการ ช่าง พื้นที่ให้บริการ กฎการจับคู่ (Versioning) และติดตามตัวชี้วัด KPI"
-                authStatus={authStatus}
-                onAuthenticated={(u) => {
-                  setUser(u);
-                  if (u.role === 'ADMIN') setWorkspace('admin');
-                }}
-                onStatusRefresh={fetchAuthStatus}
-              />
-            ))}
+            {workspace === 'admin' &&
+              (user && user.role === 'ADMIN' ? (
+                <AdminPortal />
+              ) : (
+                <AuthGatePanel
+                  title="เข้าสู่ระบบผู้ดูแลระบบ (Admin Portal)"
+                  description="จัดการข้อมูลหลัก ศูนย์บริการ ช่าง พื้นที่ให้บริการ กฎการจับคู่ (Versioning) และติดตามตัวชี้วัด KPI"
+                  authStatus={authStatus}
+                  onAuthenticated={(u) => {
+                    setUser(u);
+                    if (u.role === 'ADMIN') setWorkspace('admin');
+                  }}
+                  onStatusRefresh={fetchAuthStatus}
+                />
+              ))}
+          </Suspense>
         </main>
       </div>
     </div>

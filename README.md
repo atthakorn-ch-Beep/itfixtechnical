@@ -1,20 +1,40 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# IT Repair Dispatch (`SRS-ITR-001`)
 
-# Run and deploy your AI Studio app
+Full-stack IT repair intake, deterministic rule-based technician matching, and dispatch management platform.
 
-This contains everything you need to run your app locally.
+## Tech Stack
+- **Frontend:** React 19, TypeScript, Vite 8, Tailwind CSS v4, Recharts, Lucide React
+- **Backend:** Express 4 (`server.ts`), Zod, `tsx`
+- **Matching & Worker:** Deterministic rule engine (`server/matching.ts`) + serialized assignment worker (`server/worker.ts`)
 
-View your app in AI Studio: https://ai.studio/apps/0dc02894-64ac-4461-a736-4bb01647220c
+## Local Development
 
-## Run Locally
-
-**Prerequisites:**  Node.js
-
+**Prerequisites:** Node.js 22+
 
 1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+   ```bash
+   npm install
+   ```
+2. Create `.env` from `.env.example` (optional for local preview):
+   ```bash
+   cp .env.example .env
+   ```
+   Set `ADMIN_PASSCODE` in `.env` if you want a fixed admin passcode; otherwise, use the first-run Admin setup form in the UI.
+3. Run the development server (API + Vite middleware on port 3000):
+   ```bash
+   npm run dev
+   ```
+4. Verify TypeScript, production build, and unit tests:
+   ```bash
+   npm run lint
+   npm run build
+   npm test
+   ```
+
+## Deployment (Railway Backend + Vercel Frontend)
+1. **Railway (Backend):**
+   - Uses `railway.json` (`npm start`, `/api/v1/health`, `numReplicas: 1`).
+   - Set `NODE_ENV=production` and `ADMIN_PASSCODE` in Railway Variables.
+2. **Vercel (Frontend):**
+   - Update `vercel.json` with your Railway public domain in `/api/(.*)` rewrite destination.
+   - Framework Preset: `Vite`, Build Command: `npm run build`, Output Directory: `dist`.

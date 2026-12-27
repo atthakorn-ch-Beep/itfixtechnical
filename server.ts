@@ -51,6 +51,39 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '1mb' }));
 
+// Lightweight in-memory rate limiter for auth & public lookup endpoints
+function createRateLimiter(maxRequests: number, windowMs: number) {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+  return (req: Request, res: Response, next: NextFunction) => {
+    const key = req.ip || 'unknown';
+    const now = Date.now();
+    const record = hits.get(key);
+    if (!record || now >= record.resetAt) {
+      hits.set(key, { count: 1, resetAt: now + windowMs });
+      if (hits.size > 5000) {
+        for (const [k, v] of hits.entries()) {
+          if (now >= v.resetAt) hits.delete(k);
+        }
+      }
+      next();
+      return;
+    }
+    if (record.count >= maxRequests) {
+      res.status(429).json({
+        errorCode: 'RATE_LIMITED',
+        message: 'คำขอมากเกินไป กรุณารอสักครู่แล้วลองใหม่อีกครั้ง',
+        correlationId: req.correlationId,
+      });
+      return;
+    }
+    record.count += 1;
+    next();
+  };
+}
+
+const authRateLimiter = createRateLimiter(20, 60_000);
+const trackingRateLimiter = createRateLimiter(60, 60_000);
+
 // Attach Correlation ID & basic security headers on every request
 app.use((req: Request, res: Response, next: NextFunction) => {
   const corr =
@@ -144,7 +177,7 @@ const setupAdminSchema = z.object({
   password: z.string().min(8, 'รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร').max(128),
 });
 
-app.post('/api/v1/auth/setup-admin', (req: Request, res: Response) => {
+app.post('/api/v1/auth/setup-admin', authRateLimiter, (req: Request, res: Response) => {
   const envConfigured = Boolean(process.env.ADMIN_PASSCODE?.trim());
   if (envConfigured) {
     res.status(409).json({
@@ -209,7 +242,7 @@ const loginSchema = z.object({
   password: z.string().min(1, 'กรุณากรอกรหัสผ่าน'),
 });
 
-app.post('/api/v1/auth/login', (req: Request, res: Response) => {
+app.post('/api/v1/auth/login', authRateLimiter, (req: Request, res: Response) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ errorCode: 'VALIDATION_FAILED', message: parsed.error.issues[0]?.message ?? 'ข้อมูลไม่ครบถ้วน' });
@@ -269,7 +302,7 @@ const registerCustomerSchema = z.object({
   phone: z.string().trim().regex(/^[0-9\-\s+]{9,15}$/, 'รูปแบบเบอร์โทรศัพท์ไม่ถูกต้อง'),
 });
 
-app.post('/api/v1/auth/register', (req: Request, res: Response) => {
+app.post('/api/v1/auth/register', authRateLimiter, (req: Request, res: Response) => {
   const parsed = registerCustomerSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(422).json({
@@ -610,7 +643,7 @@ app.post('/api/v1/jobs', attachOptionalAuth, async (req: Request, res: Response)
 });
 
 // Public PDPA-masked job tracking (SRS §9: GET /api/v1/jobs/{jobId}/tracking)
-app.get('/api/v1/jobs/:jobId/tracking', (req: Request, res: Response) => {
+app.get('/api/v1/jobs/:jobId/tracking', trackingRateLimiter, (req: Request, res: Response) => {
   const jobId = String(req.params.jobId).trim().toUpperCase();
   const job = store.jobs.find((j) => j.job_id === jobId);
   if (!job) {
