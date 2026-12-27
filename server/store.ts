@@ -24,7 +24,27 @@ import type {
   UserRole,
 } from '../src/shared/srs.ts';
 import type { SystemUserRecord } from './auth.ts';
+import type { PostgresPersistence } from './db.ts';
 import type { MatchingDataset } from './matching.ts';
+
+export interface FullStoreState {
+  idCounters: Record<string, number>;
+  customers: CustomerRecord[];
+  equipmentTypes: EquipmentTypeRecord[];
+  symptoms: SymptomCatalogRecord[];
+  skills: SkillCatalogRecord[];
+  centers: ServiceCenterRecord[];
+  technicians: TechnicianRecord[];
+  technicianSkills: TechnicianSkillRecord[];
+  serviceAreas: ServiceAreaRecord[];
+  schedules: TechnicianScheduleRecord[];
+  ruleHistory: MatchingRuleConfig[];
+  jobs: RepairJobRecord[];
+  assignments: JobAssignmentRecord[];
+  users: SystemUserRecord[];
+  systemLogs: SystemLogRecord[];
+  notificationLogs: NotificationLogRecord[];
+}
 
 export interface GoogleSheetsStatus {
   mode: 'memory-serialized' | 'google-sheets';
@@ -103,13 +123,86 @@ export class RepairPlatformStore {
 
   // Serialized mutex queue simulating single-instance Railway worker lock over Google Sheets
   private writeChain: Promise<unknown> = Promise.resolve();
+  private db: PostgresPersistence | null = null;
 
   constructor() {
     this.seed();
   }
 
+  public getPersistenceMode(): 'postgres' | 'memory-serialized' {
+    return this.db ? 'postgres' : 'memory-serialized';
+  }
+
+  public exportFullState(): FullStoreState {
+    return {
+      idCounters: { ...this.idCounters },
+      customers: this.customers,
+      equipmentTypes: this.equipmentTypes,
+      symptoms: this.symptoms,
+      skills: this.skills,
+      centers: this.centers,
+      technicians: this.technicians,
+      technicianSkills: this.technicianSkills,
+      serviceAreas: this.serviceAreas,
+      schedules: this.schedules,
+      ruleHistory: this.ruleHistory,
+      jobs: this.jobs,
+      assignments: this.assignments,
+      users: this.users,
+      systemLogs: this.systemLogs,
+      notificationLogs: this.notificationLogs,
+    };
+  }
+
+  public hydrateFullState(state: Partial<FullStoreState>): void {
+    if (state.idCounters) this.idCounters = { ...this.idCounters, ...state.idCounters };
+    if (Array.isArray(state.customers)) this.customers = state.customers;
+    if (Array.isArray(state.equipmentTypes)) this.equipmentTypes = state.equipmentTypes;
+    if (Array.isArray(state.symptoms)) this.symptoms = state.symptoms;
+    if (Array.isArray(state.skills)) this.skills = state.skills;
+    if (Array.isArray(state.centers)) this.centers = state.centers;
+    if (Array.isArray(state.technicians)) this.technicians = state.technicians;
+    if (Array.isArray(state.technicianSkills)) this.technicianSkills = state.technicianSkills;
+    if (Array.isArray(state.serviceAreas)) this.serviceAreas = state.serviceAreas;
+    if (Array.isArray(state.schedules)) this.schedules = state.schedules;
+    if (Array.isArray(state.ruleHistory)) this.ruleHistory = state.ruleHistory;
+    if (Array.isArray(state.jobs)) this.jobs = state.jobs;
+    if (Array.isArray(state.assignments)) this.assignments = state.assignments;
+    if (Array.isArray(state.users)) this.users = state.users;
+    if (Array.isArray(state.systemLogs)) this.systemLogs = state.systemLogs;
+    if (Array.isArray(state.notificationLogs)) this.notificationLogs = state.notificationLogs;
+  }
+
+  public async initPersistence(db: PostgresPersistence): Promise<'hydrated' | 'seeded'> {
+    this.db = db;
+    const saved = await db.loadState<FullStoreState>();
+    if (saved) {
+      this.hydrateFullState(saved);
+      return 'hydrated';
+    }
+    await db.saveState(this.exportFullState());
+    return 'seeded';
+  }
+
+  public persistIfEnabled(): void {
+    if (!this.db) return;
+    const db = this.db;
+    this.writeChain = this.writeChain
+      .then(() => db.saveState(this.exportFullState()))
+      .catch((err) => {
+        console.error('[store] failed to persist state:', err);
+      });
+  }
+
   public runSerialized<T>(fn: () => Promise<T> | T): Promise<T> {
-    const next = this.writeChain.then(() => fn(), () => fn());
+    const run = async () => {
+      const result = await fn();
+      if (this.db) {
+        await this.db.saveState(this.exportFullState());
+      }
+      return result;
+    };
+    const next = this.writeChain.then(run, run);
     this.writeChain = next.catch(() => undefined);
     return next;
   }

@@ -10,6 +10,7 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import type { UserRole } from '../src/shared/srs.ts';
+import type { PostgresPersistence } from './db.ts';
 
 export interface SystemUserRecord {
   user_id: string;
@@ -75,6 +76,21 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
 
 export class SessionManager {
   private sessions = new Map<string, SessionRecord>();
+  private db: PostgresPersistence | null = null;
+
+  attachPersistence(db: PostgresPersistence): void {
+    this.db = db;
+  }
+
+  async hydrateFromDb(): Promise<void> {
+    if (!this.db) return;
+    const rows = await this.db.loadSessions<SessionRecord>();
+    for (const s of rows) {
+      if (s && s.token && s.expires_at > Date.now()) {
+        this.sessions.set(s.token, s);
+      }
+    }
+  }
 
   issue(user: {
     user_id: string;
@@ -99,6 +115,7 @@ export class SessionManager {
       expires_at: Date.now() + SESSION_TTL_MS,
     };
     this.sessions.set(token, session);
+    this.db?.upsertSession(token, session, session.expires_at).catch(() => undefined);
     return session;
   }
 
@@ -107,6 +124,7 @@ export class SessionManager {
     if (!session) return null;
     if (Date.now() > session.expires_at) {
       this.sessions.delete(token);
+      this.db?.deleteSession(token).catch(() => undefined);
       return null;
     }
     return session;
@@ -114,12 +132,14 @@ export class SessionManager {
 
   revoke(token: string): void {
     this.sessions.delete(token);
+    this.db?.deleteSession(token).catch(() => undefined);
   }
 
   revokeByUser(userId: string): void {
     for (const [token, s] of this.sessions.entries()) {
       if (s.user_id === userId) this.sessions.delete(token);
     }
+    this.db?.deleteSessionsByUser(userId).catch(() => undefined);
   }
 }
 

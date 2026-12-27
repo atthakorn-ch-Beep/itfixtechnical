@@ -35,6 +35,7 @@ import {
   verifyPassword,
 } from './server/auth.ts';
 import { classifyJob, evaluateMatching } from './server/matching.ts';
+import { PostgresPersistence } from './server/db.ts';
 import { store } from './server/store.ts';
 import {
   cancelJobAndReleaseSlot,
@@ -151,6 +152,7 @@ app.get('/api/v1/health', (_req: Request, res: Response) => {
     ok: true,
     service: 'it-repair-dispatch-api',
     ruleVersion: store.getActiveRules().rule_version,
+    persistenceMode: store.getPersistenceMode(),
     dataStore: store.getGoogleSheetsStatus(),
   });
 });
@@ -215,6 +217,7 @@ app.post('/api/v1/auth/setup-admin', authRateLimiter, (req: Request, res: Respon
     last_login_at: new Date().toISOString(),
   };
   store.users.push(user);
+  store.persistIfEnabled();
   const session = sessionManager.issue(user);
   store.addLog({
     event_type: 'ADMIN_INITIALIZED',
@@ -341,6 +344,7 @@ app.post('/api/v1/auth/register', authRateLimiter, (req: Request, res: Response)
     last_login_at: new Date().toISOString(),
   };
   store.users.push(user);
+  store.persistIfEnabled();
   const session = sessionManager.issue(user);
   res.status(201).json({
     token: session.token,
@@ -1746,6 +1750,17 @@ app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
 export { app };
 
 async function startServer() {
+  let db: PostgresPersistence | null = null;
+  const databaseUrl = process.env.DATABASE_URL?.trim();
+  if (databaseUrl) {
+    db = new PostgresPersistence(databaseUrl);
+    await db.init();
+    const stateOutcome = await store.initPersistence(db);
+    sessionManager.attachPersistence(db);
+    await sessionManager.hydrateFromDb();
+    console.log(`PostgreSQL persistence ready (${stateOutcome})`);
+  }
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -1776,7 +1791,10 @@ async function startServer() {
   const shutdown = (signal: string) => {
     console.log(`Received ${signal}, shutting down gracefully...`);
     clearInterval(timeoutScanner);
-    server.close(() => {
+    server.close(async () => {
+      if (db) {
+        await db.close().catch(() => undefined);
+      }
       process.exit(0);
     });
     setTimeout(() => process.exit(1), 5000).unref();
