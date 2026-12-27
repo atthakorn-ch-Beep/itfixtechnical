@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import dotenv from 'dotenv';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
@@ -1742,10 +1743,7 @@ app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
   });
 });
 
-// Background persistent timeout scanner (every 30s)
-setInterval(() => {
-  scanExpiredResponseTimeouts().catch(() => undefined);
-}, 30_000);
+export { app };
 
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
@@ -1766,12 +1764,35 @@ async function startServer() {
     }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  // Background persistent timeout scanner (every 30s)
+  const timeoutScanner = setInterval(() => {
+    scanExpiredResponseTimeouts().catch(() => undefined);
+  }, 30_000);
+
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`IT Repair Dispatch server listening on http://localhost:${PORT}`);
   });
+
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}, shutting down gracefully...`);
+    clearInterval(timeoutScanner);
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 5000).unref();
+  };
+
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+const isEntryPoint =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isEntryPoint) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}
